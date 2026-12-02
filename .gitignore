@@ -1,0 +1,17 @@
+# Secrets & local environment
+.env
+.env.local
+*.key
+*.pem
+
+# n8n local data & logs
+n8n_data/
+*.sqlite
+*.sqlite-journal
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

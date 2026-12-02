@@ -1,0 +1,302 @@
+{
+  "name": "Job Automation - Error Handler",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Fatal Error Logger\nAttach this workflow inside **Daily Job Discovery & Matching (8 AM IST)** -> Settings -> **Error Workflow**.\nAny uncaught fatal error (e.g. missing env var or OAuth expiry) will be appended to the `Execution_Logs` tab in Google Sheets.",
+        "height": 150,
+        "width": 680,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -100
+      ],
+      "id": "note-error-handler",
+      "name": "Sticky Note - Error Handler"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        120
+      ],
+      "id": "node-error-trigger",
+      "name": "On Workflow Error"
+    },
+    {
+      "parameters": {
+        "jsCode": "const errInput = $input.first()?.json || {};\nconst now = new Date();\nconst istDate = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);\nconst pad = (n) => String(n).padStart(2, '0');\nconst tsIst = `${istDate.getUTCFullYear()}-${pad(istDate.getUTCMonth() + 1)}-${pad(istDate.getUTCDate())} ${pad(istDate.getUTCHours())}:${pad(istDate.getUTCMinutes())}:${pad(istDate.getUTCSeconds())} IST`;\n\nconst execId = errInput.execution?.id || 'unknown';\nconst wfName = errInput.workflow?.name || 'Daily Job Discovery & Matching';\nconst failedNode = errInput.execution?.lastNodeExecuted || errInput.execution?.error?.node?.name || 'unknown';\nconst errMessage = errInput.execution?.error?.message || errInput.message || 'Unhandled workflow error';\n\nreturn [{\n  json: {\n    run_id: `err_${execId}`,\n    timestamp_ist: tsIst,\n    workflow_name: wfName,\n    status: 'FATAL_ERROR',\n    categories_searched: 0,\n    urls_discovered: 0,\n    urls_new: 0,\n    urls_scraped: 0,\n    passed_rule_filter: 0,\n    gemini_scored: 0,\n    jobs_saved: 0,\n    drafts_eligible: 0,\n    firecrawl_credits_run: 0,\n    firecrawl_credits_month_total: 0,\n    gemini_calls_run: 0,\n    gemini_calls_month_total: 0,\n    errors_count: 1,\n    notes: `[Failed Node: ${failedNode}] ${String(errMessage).slice(0, 400)}`,\n  },\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        120
+      ],
+      "id": "node-format-error",
+      "name": "Format Fatal Error Log"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Execution_Logs",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "run_id": "={{ $json.run_id }}",
+            "timestamp_ist": "={{ $json.timestamp_ist }}",
+            "workflow_name": "={{ $json.workflow_name }}",
+            "status": "={{ $json.status }}",
+            "categories_searched": "={{ $json.categories_searched }}",
+            "urls_discovered": "={{ $json.urls_discovered }}",
+            "urls_new": "={{ $json.urls_new }}",
+            "urls_scraped": "={{ $json.urls_scraped }}",
+            "passed_rule_filter": "={{ $json.passed_rule_filter }}",
+            "gemini_scored": "={{ $json.gemini_scored }}",
+            "jobs_saved": "={{ $json.jobs_saved }}",
+            "drafts_eligible": "={{ $json.drafts_eligible }}",
+            "firecrawl_credits_run": "={{ $json.firecrawl_credits_run }}",
+            "firecrawl_credits_month_total": "={{ $json.firecrawl_credits_month_total }}",
+            "gemini_calls_run": "={{ $json.gemini_calls_run }}",
+            "gemini_calls_month_total": "={{ $json.gemini_calls_month_total }}",
+            "errors_count": "={{ $json.errors_count }}",
+            "notes": "={{ $json.notes }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "timestamp_ist",
+              "displayName": "timestamp_ist",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "categories_searched",
+              "displayName": "categories_searched",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "urls_discovered",
+              "displayName": "urls_discovered",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "urls_new",
+              "displayName": "urls_new",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "urls_scraped",
+              "displayName": "urls_scraped",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "passed_rule_filter",
+              "displayName": "passed_rule_filter",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gemini_scored",
+              "displayName": "gemini_scored",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "jobs_saved",
+              "displayName": "jobs_saved",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "drafts_eligible",
+              "displayName": "drafts_eligible",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "firecrawl_credits_run",
+              "displayName": "firecrawl_credits_run",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "firecrawl_credits_month_total",
+              "displayName": "firecrawl_credits_month_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gemini_calls_run",
+              "displayName": "gemini_calls_run",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gemini_calls_month_total",
+              "displayName": "gemini_calls_month_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "errors_count",
+              "displayName": "errors_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        520,
+        120
+      ],
+      "id": "node-log-fatal-error",
+      "name": "Log Fatal Error to Sheets",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "On Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Format Fatal Error Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Fatal Error Log": {
+      "main": [
+        [
+          {
+            "node": "Log Fatal Error to Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

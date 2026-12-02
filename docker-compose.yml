@@ -1,0 +1,78 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: n8n-job-automation
+    restart: unless-stopped
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      # --- Core n8n Host & Security (Windows + Docker Desktop local setup) ---
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-http}
+      - WEBHOOK_URL=${WEBHOOK_URL:-http://localhost:5678/}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY in .env}
+      - N8N_SECURE_COOKIE=false
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+
+      # --- Timezone: 3x Daily (11 AM / 4 PM / 8 PM) Asia/Kolkata ---
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-Asia/Kolkata}
+      - TZ=${TZ:-Asia/Kolkata}
+
+      # --- SQLite Storage & Execution Pruning (zero extra DB containers) ---
+      - DB_TYPE=sqlite
+      - DB_SQLITE_VACUUM_ON_STARTUP=true
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=336
+      - EXECUTIONS_DATA_PRUNE_MAX_COUNT=200
+
+      # --- Allow workflow nodes to read API keys & limits via $env ---
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+
+      # --- External API Credentials (loaded from .env, never hardcoded in JSON) ---
+      - FIRECRAWL_API_KEY=${FIRECRAWL_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      - GOOGLE_SHEET_ID=${GOOGLE_SHEET_ID:-}
+      - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-}
+      - GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
+
+      # --- Monthly API Usage Limits & Daily Caps (Free-Tier Safe Defaults) ---
+      - FIRECRAWL_MONTHLY_CREDIT_LIMIT=${FIRECRAWL_MONTHLY_CREDIT_LIMIT:-850}
+      - GEMINI_MONTHLY_CALL_LIMIT=${GEMINI_MONTHLY_CALL_LIMIT:-400}
+      - SEARCH_RESULTS_PER_CATEGORY=${SEARCH_RESULTS_PER_CATEGORY:-6}
+      - MAX_SCRAPES_PER_RUN=${MAX_SCRAPES_PER_RUN:-12}
+      - MAX_SCRAPES_PER_SLOT=${MAX_SCRAPES_PER_SLOT:-4}
+      - MAX_GEMINI_CALLS_PER_RUN=${MAX_GEMINI_CALLS_PER_RUN:-8}
+      - MAX_GEMINI_CALLS_PER_SLOT=${MAX_GEMINI_CALLS_PER_SLOT:-4}
+      - FIRECRAWL_TBS=${FIRECRAWL_TBS:-qdr:w}
+      - ENABLED_CATEGORIES=${ENABLED_CATEGORIES:-backend_go,sde,fullstack,fde,ai_llm,grad_eng}
+      - STAGGER_CATEGORIES_BY_SLOT=${STAGGER_CATEGORIES_BY_SLOT:-true}
+
+      # --- Scoring & Draft Thresholds ---
+      - MIN_RULE_SCORE=${MIN_RULE_SCORE:-25}
+      - MIN_SAVE_SCORE=${MIN_SAVE_SCORE:-60}
+      - MIN_DRAFT_SCORE=${MIN_DRAFT_SCORE:-70}
+      - DRY_RUN_NO_DRAFTS=${DRY_RUN_NO_DRAFTS:-false}
+
+      # --- Candidate Profile Metadata (optional email signature personalization) ---
+      - CANDIDATE_NAME=${CANDIDATE_NAME:-Ashu Panchal}
+      - CANDIDATE_LINKEDIN_URL=${CANDIDATE_LINKEDIN_URL:-}
+      - CANDIDATE_GITHUB_URL=${CANDIDATE_GITHUB_URL:-}
+      - CANDIDATE_PORTFOLIO_URL=${CANDIDATE_PORTFOLIO_URL:-}
+      - CANDIDATE_LEETCODE_URL=${CANDIDATE_LEETCODE_URL:-}
+      - CANDIDATE_RESUME_URL=${CANDIDATE_RESUME_URL:-}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/files/workflows:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:5678/healthz || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  n8n_data:
+    name: n8n_job_automation_data

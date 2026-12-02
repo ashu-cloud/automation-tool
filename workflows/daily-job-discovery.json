@@ -1,0 +1,2140 @@
+{
+  "name": "Daily Job Discovery & Matching (11AM / 4PM / 8PM IST)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Daily Job-Search Automation (Self-Hosted n8n — Ashu Panchal)\n- **Schedule:** 3x/day staggered in `Asia/Kolkata`: **11:00 AM** (`backend_go`, `sde`), **4:00 PM** (`fullstack`, `fde`), **8:00 PM** (`ai_llm`, `grad_eng`) + **Manual Test Trigger** (runs all enabled categories)\n- **Profile:** 2027 B.Tech IT (7.8 CGPA), Credes Backend Intern (5 Go microservices, JWT/RLS security, Redis/gRPC FSM), VoxAssess (Voice AI/RAG/pgvector), DeployHub (FastAPI/Kafka/Docker), UrbanPrime (Go/gRPC/Saga), LeetCode 1834 (Top 6.5%)\n- **Cost Guardrails:** 2-stage Firecrawl (cheap `/v2/search` -> dedup + pre-filter -> selective `/v2/scrape`), cheap rule filter before Gemini free-tier scoring (`gemini-3.5-flash-lite`), hard monthly limits in `Usage_Limits` tab.\n- **Safety:** Gmail **Drafts ONLY** (never sends). Never fabricates recruiter emails or claims unverified jobs are open.",
+        "height": 210,
+        "width": 1020,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -260,
+        -160
+      ],
+      "id": "note-overview",
+      "name": "Sticky Note - Overview"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 11,
+              "triggerAtMinute": 0
+            },
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 16,
+              "triggerAtMinute": 0
+            },
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 20,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -260,
+        120
+      ],
+      "id": "node-schedule-trigger",
+      "name": "3x Daily IST Schedule (11AM/4PM/8PM)"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -260,
+        300
+      ],
+      "id": "node-manual-trigger",
+      "name": "Manual Test Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = new Date();\nconst istMs = now.getTime() + 5.5 * 60 * 60 * 1000;\nconst istDate = new Date(istMs);\nconst pad = (n) => String(n).padStart(2, '0');\n\nconst yyyy = istDate.getUTCFullYear();\nconst mm = pad(istDate.getUTCMonth() + 1);\nconst dd = pad(istDate.getUTCDate());\nconst hh = pad(istDate.getUTCHours());\nconst mi = pad(istDate.getUTCMinutes());\nconst ss = pad(istDate.getUTCSeconds());\n\nconst runTimestampIst = `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss} IST`;\nconst monthKey = `${yyyy}-${mm}`;\nconst rand = Math.random().toString(36).slice(2, 6);\nconst runId = `run_${yyyy}${mm}${dd}_${hh}${mi}${ss}_${rand}`;\n\nconst triggerData = $input.first()?.json || {};\nconst isScheduledTrigger = Boolean(\n  triggerData.timestamp\n  || triggerData['Readable date']\n  || triggerData['Hour'] !== undefined\n  || $env.FORCE_SCHEDULE_SLOT\n);\n\nconst currentIstHour = $env.FORCE_IST_HOUR !== undefined && $env.FORCE_IST_HOUR !== ''\n  ? Number.parseInt(String($env.FORCE_IST_HOUR), 10)\n  : istDate.getUTCHours();\n\n// 3x/day staggered slots: 11:00 AM (morning), 4:00 PM (afternoon), 8:00 PM (evening) IST\nconst scheduleSlot = ($env.FORCE_SCHEDULE_SLOT || '').trim().toLowerCase()\n  || (currentIstHour < 14 ? 'morning_11am' : (currentIstHour < 18 ? 'afternoon_4pm' : 'evening_8pm'));\n\nconst missing = [];\nif (!$env.FIRECRAWL_API_KEY) missing.push('FIRECRAWL_API_KEY');\nif (!$env.GEMINI_API_KEY) missing.push('GEMINI_API_KEY');\nif (!$env.GOOGLE_SHEET_ID) missing.push('GOOGLE_SHEET_ID');\nif (missing.length > 0) {\n  throw new Error(`Missing required environment variables: ${missing.join(', ')}. Set them in .env and restart Docker Compose.`);\n}\n\nconst toInt = (val, fallback) => {\n  const n = Number.parseInt(String(val ?? ''), 10);\n  return Number.isFinite(n) && n >= 0 ? n : fallback;\n};\nconst toBool = (val, fallback = false) => {\n  if (val === undefined || val === null || val === '') return fallback;\n  return ['1', 'true', 'yes', 'on'].includes(String(val).trim().toLowerCase());\n};\n\nconst staggerBySlot = toBool($env.STAGGER_CATEGORIES_BY_SLOT, true);\nconst isStaggeredSlotRun = isScheduledTrigger && staggerBySlot;\n\nconst cfg = {\n  run_id: runId,\n  run_timestamp_ist: runTimestampIst,\n  run_date_ist: `${yyyy}-${mm}-${dd}`,\n  month_yyyy_mm: monthKey,\n  trigger_mode: isScheduledTrigger ? 'scheduled' : 'manual',\n  schedule_slot: isScheduledTrigger ? scheduleSlot : 'manual_all',\n  stagger_categories_by_slot: staggerBySlot,\n  firecrawl_monthly_credit_limit: toInt($env.FIRECRAWL_MONTHLY_CREDIT_LIMIT, 850),\n  gemini_monthly_call_limit: toInt($env.GEMINI_MONTHLY_CALL_LIMIT, 400),\n  search_results_per_category: Math.min(10, Math.max(1, toInt($env.SEARCH_RESULTS_PER_CATEGORY, 6))),\n  max_scrapes_per_run: isStaggeredSlotRun\n    ? toInt($env.MAX_SCRAPES_PER_SLOT, 4)\n    : toInt($env.MAX_SCRAPES_PER_RUN, 12),\n  max_gemini_calls_per_run: isStaggeredSlotRun\n    ? toInt($env.MAX_GEMINI_CALLS_PER_SLOT, 4)\n    : toInt($env.MAX_GEMINI_CALLS_PER_RUN, 8),\n  min_rule_score: toInt($env.MIN_RULE_SCORE, 25),\n  min_save_score: toInt($env.MIN_SAVE_SCORE, 60),\n  min_draft_score: toInt($env.MIN_DRAFT_SCORE, 70),\n  gemini_model: ($env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),\n  firecrawl_tbs: ($env.FIRECRAWL_TBS || 'qdr:w').trim(),\n  enabled_categories: ($env.ENABLED_CATEGORIES || 'backend_go,sde,fullstack,fde,ai_llm,grad_eng')\n    .split(',')\n    .map((s) => s.trim().toLowerCase())\n    .filter(Boolean),\n  dry_run_no_drafts: toBool($env.DRY_RUN_NO_DRAFTS, false),\n  candidate_name: ($env.CANDIDATE_NAME || 'Ashu Panchal').trim(),\n  candidate_linkedin_url: ($env.CANDIDATE_LINKEDIN_URL || 'https://www.linkedin.com/in/ashu-panchal-24b5bb189/').trim(),\n  candidate_github_url: ($env.CANDIDATE_GITHUB_URL || 'https://github.com/ashu-cloud').trim(),\n  candidate_portfolio_url: ($env.CANDIDATE_PORTFOLIO_URL || 'https://portfolio-ashu-panchal-9gf2ufctml.vercel.app/').trim(),\n  candidate_leetcode_url: ($env.CANDIDATE_LEETCODE_URL || 'https://leetcode.com/u/AshuPanchal/').trim(),\n  candidate_resume_url: ($env.CANDIDATE_RESUME_URL || '').trim(),\n};\n\nreturn [{ json: cfg }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -20,
+        200
+      ],
+      "id": "node-init-context",
+      "name": "Init Run Context"
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Usage_Limits",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        200,
+        200
+      ],
+      "id": "node-read-usage",
+      "name": "Read Monthly Usage",
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Seen_URLs",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        420,
+        200
+      ],
+      "id": "node-read-seen",
+      "name": "Read Seen URLs",
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Jobs",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        640,
+        200
+      ],
+      "id": "node-read-jobs",
+      "name": "Read Existing Jobs",
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Init Run Context').first().json;\nconst usageRows = $('Read Monthly Usage').all().map((i) => i.json || {});\n\nconst toNum = (v) => {\n  const n = Number(v);\n  return Number.isFinite(n) ? n : 0;\n};\n\nconst currentRow = usageRows.find(\n  (r) => String(r.month_yyyy_mm || '').trim() === cfg.month_yyyy_mm\n) || {};\n\nconst monthUsage = {\n  month_yyyy_mm: cfg.month_yyyy_mm,\n  firecrawl_credits_used: toNum(currentRow.firecrawl_credits_used),\n  firecrawl_searches: toNum(currentRow.firecrawl_searches),\n  firecrawl_scrapes: toNum(currentRow.firecrawl_scrapes),\n  gemini_calls: toNum(currentRow.gemini_calls),\n  gemini_tokens_used: toNum(currentRow.gemini_tokens_used),\n  drafts_created: toNum(currentRow.drafts_created),\n  runs_count: toNum(currentRow.runs_count),\n};\n\n// Resume-aligned categories (Go/Gin, gRPC, Kafka, Redis, PostgreSQL, Python/FastAPI, Node.js, React/Next.js/TS, Voice AI/RAG/pgvector, K8s/Docker/AWS)\nconst atsFilter = '(site:boards.greenhouse.io OR site:job-boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com OR site:wellfound.com OR site:jobs.smartrecruiters.com OR site:apply.workable.com)';\n\nconst allCategories = [\n  {\n    category: 'backend_go',\n    label: 'Backend / Go / Distributed Systems',\n    slot: 'morning_11am',\n    search_query: `(\"Backend Engineer\" OR \"Backend Intern\" OR \"Golang\" OR \"Go\" OR \"gRPC\" OR \"Kafka\" OR \"FastAPI\") (\"intern\" OR \"internship\" OR \"new grad\" OR \"SDE-1\" OR \"junior\") (\"India\" OR \"Remote\" OR \"2027\") ${atsFilter}`,\n  },\n  {\n    category: 'sde',\n    label: 'SDE / Software Engineer Internships',\n    slot: 'morning_11am',\n    search_query: `(\"Software Engineer Intern\" OR \"SDE Intern\" OR \"SDE-1\" OR \"Software Development Engineer\") (\"intern\" OR \"internship\" OR \"2027\" OR \"new grad\") (\"India\" OR \"Bengaluru\" OR \"Delhi\" OR \"Remote\") ${atsFilter}`,\n  },\n  {\n    category: 'fullstack',\n    label: 'Full-Stack (Next.js / React / TS / FastAPI / Go)',\n    slot: 'afternoon_4pm',\n    search_query: `(\"Full Stack\" OR \"Full-Stack\" OR \"Fullstack\") (\"React\" OR \"Next.js\" OR \"TypeScript\" OR \"FastAPI\" OR \"Node.js\" OR \"Go\") (\"intern\" OR \"internship\" OR \"new grad\" OR \"junior\" OR \"SDE-1\") (\"India\" OR \"Remote\") ${atsFilter}`,\n  },\n  {\n    category: 'fde',\n    label: 'Forward Deployed Engineer (FDE)',\n    slot: 'afternoon_4pm',\n    search_query: `(\"Forward Deployed Engineer\" OR \"Forward Deployed Software Engineer\" OR \"Deployment Engineer\" OR \"FDE\") (\"intern\" OR \"internship\" OR \"new grad\" OR \"associate\" OR \"junior\" OR \"software\") (\"India\" OR \"London\" OR \"Remote\" OR \"apply\") ${atsFilter}`,\n  },\n  {\n    category: 'ai_llm',\n    label: 'AI / LLM / Voice AI / RAG',\n    slot: 'evening_8pm',\n    search_query: `(\"AI Engineer\" OR \"Applied AI\" OR \"LLM\" OR \"RAG\" OR \"Voice AI\" OR \"pgvector\" OR \"Generative AI\") (\"intern\" OR \"internship\" OR \"new grad\" OR \"junior\") (\"Python\" OR \"Go\" OR \"TypeScript\") (\"India\" OR \"Remote\") ${atsFilter}`,\n  },\n  {\n    category: 'grad_eng',\n    label: 'Graduate Engineering (2027)',\n    slot: 'evening_8pm',\n    search_query: `(\"Graduate Software Engineer\" OR \"New Grad Software Engineer\" OR \"University Grad\" OR \"Software Engineer 2027\") (\"India\" OR \"London\" OR \"Singapore\" OR \"Remote\") ${atsFilter}`,\n  },\n];\n\nconst enabledSet = new Set(Array.isArray(cfg.enabled_categories) && cfg.enabled_categories.length > 0\n  ? cfg.enabled_categories\n  : allCategories.map((c) => c.category));\nconst enabledCategories = allCategories.filter((c) => enabledSet.has(c.category));\n\n// When triggered on the 3x/day schedule (11 AM / 4 PM / 8 PM IST) with staggering enabled,\n// run only the 2 categories for the active slot to stay within Firecrawl's 1,000 free credits/month!\nconst categories = (cfg.trigger_mode === 'scheduled' && cfg.stagger_categories_by_slot)\n  ? enabledCategories.filter((c) => c.slot === cfg.schedule_slot)\n  : enabledCategories;\n\nconst creditsPerSearch = Math.max(2, Math.ceil(cfg.search_results_per_category / 10) * 2);\nconst minSearchCreditsNeeded = creditsPerSearch * categories.length;\nconst remainingFirecrawl = Math.max(0, cfg.firecrawl_monthly_credit_limit - monthUsage.firecrawl_credits_used);\nconst remainingGemini = Math.max(0, cfg.gemini_monthly_call_limit - monthUsage.gemini_calls);\n\nif (categories.length === 0 || remainingFirecrawl < minSearchCreditsNeeded || remainingGemini < 1) {\n  const reasons = [];\n  if (categories.length === 0) {\n    reasons.push('No valid categories enabled in ENABLED_CATEGORIES');\n  }\n  if (remainingFirecrawl < minSearchCreditsNeeded) {\n    reasons.push(`Firecrawl monthly budget reached (${monthUsage.firecrawl_credits_used}/${cfg.firecrawl_monthly_credit_limit} credits used; need at least ${minSearchCreditsNeeded} for ${categories.length} category searches)`);\n  }\n  if (remainingGemini < 1) {\n    reasons.push(`Gemini monthly call limit reached (${monthUsage.gemini_calls}/${cfg.gemini_monthly_call_limit} calls used)`);\n  }\n  return [{\n    json: {\n      budget_ok: false,\n      halt_reason: reasons.join('; '),\n      cfg,\n      month_usage: monthUsage,\n      remaining_firecrawl_credits: remainingFirecrawl,\n      remaining_gemini_calls: remainingGemini,\n    },\n  }];\n}\n\nreturn categories.map((cat) => ({\n  json: {\n    budget_ok: true,\n    category: cat.category,\n    category_label: cat.label,\n    search_query: cat.search_query,\n    search_limit: cfg.search_results_per_category,\n    tbs: cfg.firecrawl_tbs,\n    firecrawl_search_body: {\n      query: cat.search_query,\n      limit: cfg.search_results_per_category,\n      tbs: cfg.firecrawl_tbs,\n      sources: ['web'],\n    },\n    cfg,\n    month_usage: monthUsage,\n    remaining_firecrawl_credits: remainingFirecrawl,\n    remaining_gemini_calls: remainingGemini,\n  },\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        860,
+        200
+      ],
+      "id": "node-check-budget",
+      "name": "Check Budget & Build Queries"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-budget-ok",
+              "leftValue": "={{ Boolean($json.budget_ok) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        200
+      ],
+      "id": "node-if-budget",
+      "name": "Budget Available?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst cfg = item.cfg;\nconst u = item.month_usage;\n\nreturn [{\n  json: {\n    run_id: cfg.run_id,\n    timestamp_ist: cfg.run_timestamp_ist,\n    workflow_name: 'Daily Job Discovery & Matching',\n    status: 'BUDGET_EXCEEDED',\n    categories_searched: 0,\n    urls_discovered: 0,\n    urls_new: 0,\n    urls_scraped: 0,\n    passed_rule_filter: 0,\n    gemini_scored: 0,\n    jobs_saved: 0,\n    drafts_eligible: 0,\n    firecrawl_credits_run: 0,\n    firecrawl_credits_month_total: u.firecrawl_credits_used,\n    gemini_calls_run: 0,\n    gemini_calls_month_total: u.gemini_calls,\n    errors_count: 0,\n    notes: item.halt_reason,\n  },\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        420
+      ],
+      "id": "node-format-budget-halt",
+      "name": "Format Budget Exceeded Log"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Execution_Logs",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "run_id": "={{ $json.run_id }}",
+            "timestamp_ist": "={{ $json.timestamp_ist }}",
+            "workflow_name": "={{ $json.workflow_name }}",
+            "status": "={{ $json.status }}",
+            "categories_searched": "={{ $json.categories_searched }}",
+            "urls_discovered": "={{ $json.urls_discovered }}",
+            "urls_new": "={{ $json.urls_new }}",
+            "urls_scraped": "={{ $json.urls_scraped }}",
+            "passed_rule_filter": "={{ $json.passed_rule_filter }}",
+            "gemini_scored": "={{ $json.gemini_scored }}",
+            "jobs_saved": "={{ $json.jobs_saved }}",
+            "drafts_eligible": "={{ $json.drafts_eligible }}",
+            "firecrawl_credits_run": "={{ $json.firecrawl_credits_run }}",
+            "firecrawl_credits_month_total": "={{ $json.firecrawl_credits_month_total }}",
+            "gemini_calls_run": "={{ $json.gemini_calls_run }}",
+            "gemini_calls_month_total": "={{ $json.gemini_calls_month_total }}",
+            "errors_count": "={{ $json.errors_count }}",
+            "notes": "={{ $json.notes }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "timestamp_ist",
+              "displayName": "timestamp_ist",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "categories_searched",
+              "displayName": "categories_searched",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "urls_discovered",
+              "displayName": "urls_discovered",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "urls_new",
+              "displayName": "urls_new",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "urls_scraped",
+              "displayName": "urls_scraped",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "passed_rule_filter",
+              "displayName": "passed_rule_filter",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gemini_scored",
+              "displayName": "gemini_scored",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "jobs_saved",
+              "displayName": "jobs_saved",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "drafts_eligible",
+              "displayName": "drafts_eligible",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "firecrawl_credits_run",
+              "displayName": "firecrawl_credits_run",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "firecrawl_credits_month_total",
+              "displayName": "firecrawl_credits_month_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gemini_calls_run",
+              "displayName": "gemini_calls_run",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gemini_calls_month_total",
+              "displayName": "gemini_calls_month_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "errors_count",
+              "displayName": "errors_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1580,
+        420
+      ],
+      "id": "node-log-budget-halt",
+      "name": "Append Budget Halt Log",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.firecrawl.dev/v2/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.FIRECRAWL_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.firecrawl_search_body) }}",
+        "options": {
+          "timeout": 45000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        140
+      ],
+      "id": "node-firecrawl-search",
+      "name": "Firecrawl Search Jobs",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const searchResponses = $input.all();\nconst queryItems = $('Check Budget & Build Queries').all();\nconst baseItem = queryItems[0].json;\nconst cfg = baseItem.cfg;\nconst monthUsage = baseItem.month_usage;\n\nfunction normalizeUrl(raw) {\n  if (!raw || typeof raw !== 'string') return '';\n  const trimmed = raw.trim();\n  const m = trimmed.match(/^(https?):\\/\\/([^/?#]+)([^?#]*)(\\?[^#]*)?/i);\n  if (!m) return '';\n  const proto = m[1].toLowerCase();\n  const host = m[2].toLowerCase().replace(/^www\\./, '');\n  const pathName = (m[3] || '/').replace(/\\/+$/, '') || '/';\n  const rawQuery = m[4] ? m[4].slice(1) : '';\n\n  const dropParams = new Set([\n    'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',\n    'ref', 'source', 'gh_src', 'lever-source', 'lever-origin', 'fbclid',\n    'gclid', 'mc_cid', 'mc_eid', 'trk', 'trackingid', 'refid',\n  ]);\n\n  let search = '';\n  if (rawQuery) {\n    const kept = [];\n    for (const pair of rawQuery.split('&')) {\n      if (!pair) continue;\n      const eqIdx = pair.indexOf('=');\n      const k = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair;\n      if (dropParams.has(k.toLowerCase())) continue;\n      kept.push(pair);\n    }\n    kept.sort((a, b) => a.localeCompare(b));\n    if (kept.length > 0) search = '?' + kept.join('&');\n  }\n  return `${proto}://${host}${pathName}${search}`;\n}\n\n// Build deduplication set from BOTH Seen_URLs and Jobs tabs\nconst knownUrls = new Set();\nfor (const row of $('Read Seen URLs').all()) {\n  const n = normalizeUrl(row.json?.normalized_url || row.json?.raw_url || '');\n  if (n) knownUrls.add(n);\n}\nfor (const row of $('Read Existing Jobs').all()) {\n  const n = normalizeUrl(row.json?.normalized_url || row.json?.application_url || '');\n  if (n) knownUrls.add(n);\n}\n\n// Cheap pre-scrape filters (runs BEFORE spending any Firecrawl scrape credits)\nconst blockedDomains = [\n  'youtube.com', 'youtu.be', 'reddit.com', 'quora.com', 'medium.com',\n  'wikipedia.org', 'stackoverflow.com', 'github.com', 'geeksforgeeks.org',\n  'leetcode.com', 'interviewbit.com', 'ambitionbox.com', 'glassdoor.com',\n  'glassdoor.co.in', 'coursera.org', 'udemy.com', 'linkedin.com/pulse',\n  'news.ycombinator.com', 'x.com', 'twitter.com', 'instagram.com',\n  'google.com/goto',\n];\n\nconst blockedPathPattern = /(\\/blog\\/|\\/articles?\\/|\\/news\\/|\\/salaries\\/|\\/reviews\\/|\\/interview-questions|\\.pdf($|\\?))/i;\n\nconst seniorTitlePattern = /\\b(senior|sr\\.?|staff|principal|lead|manager|director|vp|vice president|head of|architect|distinguished|fellow|sde[-\\s]?(?:2|3|ii|iii|iv)|level\\s*[4567]|l[567]|(?:3|4|5|6|7|8|9|10)\\+?\\s*years?)\\b/i;\n\nconst expiredSnippetPattern = /(this job is no longer available|position has been filled|applications are closed|job has expired|posting has expired|no longer accepting applications|we couldn['’]?t find (?:that|this) job|job closed|404 not found)/i;\n\nconst clearanceBlockerPattern = /(active\\s+(?:top\\s+)?secret\\s+clearance|ts\\/sci|u\\.?s\\.?\\s+citizens?\\s+only|must\\s+be\\s+a\\s+u\\.?s\\.?\\s+citizen)/i;\n\nfunction hasIncompatibleGradYear(text) {\n  const t = text || '';\n  if (/\\b2027\\b/.test(t)) return false;\n  return /\\b(?:class\\s+of\\s+|batch\\s+of\\s+|graduating\\s+in\\s+|graduates?\\s+of\\s+|only\\s+for\\s+)?(2023|2024|2025|2026)\\s*(?:grad|graduates?|batch|passout|pass-out|only)\\b/i.test(t)\n    || /\\b(?:class|batch)\\s+of\\s+(2023|2024|2025|2026)\\b/i.test(t);\n}\n\nfunction quickPreScore(url, title, desc) {\n  const blob = `${url} ${title} ${desc}`.toLowerCase();\n  let score = 0;\n  if (/(boards\\.greenhouse\\.io|job-boards\\.greenhouse\\.io|jobs\\.lever\\.co|jobs\\.ashbyhq\\.com|jobs\\.smartrecruiters\\.com|wellfound\\.com|myworkdayjobs\\.com|apply\\.workable\\.com)/.test(blob)) score += 15;\n  if (/\\b(golang|go\\b|backend|grpc|microservices|distributed systems|kafka|redis|postgresql|postgres)\\b/.test(blob)) score += 20;\n  if (/\\b(forward deployed|fde|deployment engineer|ai engineer|applied ai|llm|rag|voice ai|generative ai|fastapi|python)\\b/.test(blob)) score += 18;\n  if (/\\b(react|typescript|full[-\\s]?stack|fullstack|sde|software engineer|docker|aws|security)\\b/.test(blob)) score += 12;\n  if (/\\b(intern|internship|new grad|2027|sde[-\\s]?1|sde i|graduate|entry[-\\s]?level|junior|associate)\\b/.test(blob)) score += 20;\n  if (/\\b(india|bengaluru|bangalore|hyderabad|pune|noida|gurgaon|gurugram|mumbai|remote|london|singapore|relocation|visa)\\b/.test(blob)) score += 10;\n  return score;\n}\n\nlet urlsDiscovered = 0;\nlet urlsNew = 0;\nlet searchCreditsUsed = 0;\nlet searchErrors = 0;\nlet categoriesSearched = 0;\n\nconst candidates = [];\nconst preSeenRecords = [];\nconst runSeen = new Set();\n\nfor (let i = 0; i < searchResponses.length; i++) {\n  const resp = searchResponses[i].json || {};\n  const qItem = queryItems[i]?.json || { category: 'unknown', search_limit: cfg.search_results_per_category };\n\n  if (resp.error || resp.success === false) {\n    searchErrors += 1;\n    continue;\n  }\n  categoriesSearched += 1;\n\n  // Support both Firecrawl v2 ({ data: { web: [...] } }) and flat ({ data: [...] }) shapes\n  const results = Array.isArray(resp.data)\n    ? resp.data\n    : (Array.isArray(resp.data?.web) ? resp.data.web : []);\n\n  const credits = Number.isFinite(Number(resp.creditsUsed))\n    ? Number(resp.creditsUsed)\n    : Math.max(2, Math.ceil(Math.max(1, results.length) / 10) * 2);\n  searchCreditsUsed += credits;\n\n  for (const r of results) {\n    const rawUrl = r.url || r.metadata?.sourceURL || '';\n    const norm = normalizeUrl(rawUrl);\n    if (!norm) continue;\n    urlsDiscovered += 1;\n\n    if (knownUrls.has(norm) || runSeen.has(norm)) {\n      continue;\n    }\n    runSeen.add(norm);\n    urlsNew += 1;\n\n    const title = String(r.title || r.metadata?.title || '').trim();\n    const desc = String(r.description || r.snippet || '').trim();\n    const combined = `${title} ${desc}`;\n\n    let rejectReason = '';\n    const lowerUrl = norm.toLowerCase();\n\n    if (blockedDomains.some((d) => lowerUrl.includes(d)) || blockedPathPattern.test(lowerUrl)) {\n      rejectReason = 'Non-job or editorial/aggregator URL';\n    } else if (expiredSnippetPattern.test(combined)) {\n      rejectReason = 'Expired or closed job indicator in search snippet';\n    } else if (seniorTitlePattern.test(title)) {\n      rejectReason = `Senior/experienced role title: ${title.slice(0, 80)}`;\n    } else if (hasIncompatibleGradYear(combined)) {\n      rejectReason = 'Incompatible graduation year (excludes 2027)';\n    } else if (clearanceBlockerPattern.test(combined)) {\n      rejectReason = 'Security clearance or US citizenship blocker';\n    }\n\n    if (rejectReason) {\n      preSeenRecords.push({\n        normalized_url: norm,\n        raw_url: rawUrl,\n        first_seen_at_ist: cfg.run_timestamp_ist,\n        category: qItem.category,\n        outcome: 'PRE_FILTER_REJECTED',\n        reason: rejectReason,\n        run_id: cfg.run_id,\n      });\n      continue;\n    }\n\n    candidates.push({\n      url: rawUrl,\n      normalized_url: norm,\n      category: qItem.category,\n      category_label: qItem.category_label || qItem.category,\n      search_title: title,\n      search_snippet: desc,\n      pre_score: quickPreScore(norm, title, desc),\n      firecrawl_scrape_body: {\n        url: rawUrl,\n        formats: ['markdown'],\n        onlyMainContent: true,\n        blockAds: true,\n        timeout: 30000,\n      },\n    });\n  }\n}\n\n// Sort best candidates first and enforce daily + remaining monthly Firecrawl credit caps\ncandidates.sort((a, b) => b.pre_score - a.pre_score);\nconst remainingAfterSearch = Math.max(0, baseItem.remaining_firecrawl_credits - searchCreditsUsed);\nconst scrapeCap = Math.min(cfg.max_scrapes_per_run, remainingAfterSearch);\nconst selected = candidates.slice(0, scrapeCap);\n\nconst runMeta = {\n  cfg,\n  month_usage: monthUsage,\n  remaining_firecrawl_after_search: remainingAfterSearch,\n  remaining_gemini_calls: baseItem.remaining_gemini_calls,\n  categories_searched: categoriesSearched,\n  urls_discovered: urlsDiscovered,\n  urls_new: urlsNew,\n  urls_pre_rejected: preSeenRecords.length,\n  urls_deferred_by_cap: Math.max(0, candidates.length - selected.length),\n  urls_scraped: 0,\n  passed_rule_filter: 0,\n  gemini_scored: 0,\n  jobs_saved: 0,\n  drafts_eligible: 0,\n  firecrawl_search_credits: searchCreditsUsed,\n  firecrawl_scrape_credits: 0,\n  firecrawl_searches_count: categoriesSearched,\n  firecrawl_scrapes_count: 0,\n  gemini_calls_run: 0,\n  gemini_tokens_run: 0,\n  errors_count: searchErrors,\n  notes: [],\n};\n\nif (selected.length === 0) {\n  runMeta.notes.push(\n    urlsNew === 0\n      ? 'No new uncached job URLs discovered in today search'\n      : `Discovered ${urlsNew} new URLs; all filtered out or capped (remaining Firecrawl credits: ${remainingAfterSearch})`\n  );\n  return [{\n    json: {\n      skip_scrape: true,\n      run_meta: runMeta,\n      seen_records: preSeenRecords,\n    },\n  }];\n}\n\nreturn selected.map((c, idx) => ({\n  json: {\n    skip_scrape: false,\n    ...c,\n    run_meta: idx === 0 ? runMeta : undefined,\n    pre_seen_records: idx === 0 ? preSeenRecords : undefined,\n  },\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        140
+      ],
+      "id": "node-dedup-prefilter",
+      "name": "Deduplicate & Pre-Filter URLs"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-scrape",
+              "leftValue": "={{ $json.skip_scrape !== true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1820,
+        140
+      ],
+      "id": "node-if-has-scrape",
+      "name": "Has URLs to Scrape?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.firecrawl.dev/v2/scrape",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.FIRECRAWL_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.firecrawl_scrape_body) }}",
+        "options": {
+          "timeout": 45000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2060,
+        80
+      ],
+      "id": "node-firecrawl-scrape",
+      "name": "Firecrawl Scrape Job Page",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const scrapeResponses = $input.all();\nconst scrapeInputs = $('Deduplicate & Pre-Filter URLs').all();\nconst runMeta = JSON.parse(JSON.stringify(scrapeInputs[0].json.run_meta));\nconst cfg = runMeta.cfg;\nconst seenRecords = [...(scrapeInputs[0].json.pre_seen_records || [])];\n\nconst EXPIRED_PATTERNS = [\n  /this job is no longer available/i,\n  /this position has been filled/i,\n  /position has been filled/i,\n  /role has been filled/i,\n  /applications? (?:are|is) (?:now )?closed/i,\n  /no longer accepting applications/i,\n  /(?:job|posting|listing|requisition) (?:has )?(?:expired|been closed|is closed)/i,\n  /sorry,?\\s*we couldn['’]?t find (?:that|this) job/i,\n  /the job you(?:'re| are) looking for (?:is no longer|does not exist|was not found)/i,\n  /\\b404\\b.{0,40}(?:not found|page not found|job not found)/i,\n  /application deadline has passed/i,\n];\n\nconst CLEARANCE_OR_CERT_BLOCKERS = [\n  { re: /(active\\s+(?:top\\s+)?secret\\s+clearance|ts\\/sci|security\\s+clearance\\s+(?:is\\s+)?required|must\\s+(?:hold|possess|obtain)\\s+(?:a\\s+)?(?:top\\s+)?secret\\s+clearance)/i, reason: 'Mandatory government security clearance' },\n  { re: /(u\\.?s\\.?\\s+citizenship\\s+(?:is\\s+)?required|must\\s+be\\s+a\\s+u\\.?s\\.?\\s+citizen|u\\.?s\\.?\\s+citizens?\\s+only)/i, reason: 'US citizenship mandatory' },\n  { re: /(ph\\.?d\\.?\\s+(?:is\\s+)?required|must\\s+hold\\s+a\\s+ph\\.?d\\.?)/i, reason: 'Mandatory PhD requirement' },\n  { re: /(cissp\\s+(?:certification\\s+)?(?:is\\s+)?required|active\\s+cissp\\s+required)/i, reason: 'Mandatory CISSP certification' },\n  { re: /(aws\\s+certified\\s+solutions\\s+architect\\s+[-–]?\\s*professional\\s+(?:is\\s+)?required)/i, reason: 'Mandatory AWS Solutions Architect Professional certification' },\n  { re: /(cpa\\s+(?:license|certification)\\s+(?:is\\s+)?required|pmp\\s+(?:certification\\s+)?(?:is\\s+)?required)/i, reason: 'Mandatory non-matching certification (CPA/PMP)' },\n];\n\nconst IGNORED_EMAIL_LOCAL = /^(no[-_.]?reply|donotreply|do[-_.]?not[-_.]?reply|support|help|privacy|legal|security|dpo|abuse|press|media|billing|sales|marketing|info|admin|webmaster|postmaster|notifications?|alerts?|compliance|feedback|unsubscribe|mailer-daemon)$/i;\nconst IGNORED_EMAIL_DOMAINS = /(example\\.com|sentry\\.io|greenhouse\\.io|lever\\.co|ashbyhq\\.com|workday\\.com|smartrecruiters\\.com|w3\\.org|schema\\.org|googleapis\\.com|cloudfront\\.net|cloudflare\\.com|amazonaws\\.com|wixpress\\.com|squarespace\\.com)$/i;\nconst RECRUITER_EMAIL_HINT = /^(careers?|jobs?|talent|recruit(?:ing|er|ment)?|hiring|hr|people|campus|internships?|university|engineering)/i;\n\nfunction extractVerifiedEmails(markdown) {\n  const matches = markdown.match(/\\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}\\b/g) || [];\n  const unique = [];\n  const seen = new Set();\n  for (const raw of matches) {\n    const email = raw.trim().replace(/[.,;:!?)]+$/, '');\n    const lower = email.toLowerCase();\n    if (seen.has(lower)) continue;\n    const [local, domain] = lower.split('@');\n    if (!local || !domain) continue;\n    if (IGNORED_EMAIL_LOCAL.test(local)) continue;\n    if (IGNORED_EMAIL_DOMAINS.test(domain)) continue;\n    if (/\\.(png|jpg|jpeg|gif|svg|webp|css|js)$/i.test(domain)) continue;\n    seen.add(lower);\n    unique.push(email);\n  }\n  unique.sort((a, b) => {\n    const aScore = RECRUITER_EMAIL_HINT.test(a.split('@')[0]) ? 1 : 0;\n    const bScore = RECRUITER_EMAIL_HINT.test(b.split('@')[0]) ? 1 : 0;\n    return bScore - aScore;\n  });\n  return unique;\n}\n\nfunction checkIncompatibleGradYear(md) {\n  // User is 2027 B.Tech IT\n  if (/\\b2027\\b/.test(md)) return '';\n  const patterns = [\n    /\\b(?:only\\s+for|exclusively\\s+for|open\\s+to|eligible\\s*:?)\\s*(?:the\\s+)?(?:class\\s+of\\s+|batch\\s+of\\s+)?(2023|2024|2025|2026)(?:\\s*(?:and|or|\\/|,)\\s*(2023|2024|2025|2026))*\\s*(?:graduates?|grads?|batch|pass[-\\s]?outs?|students?)\\b/i,\n    /\\bgraduating\\s+(?:in|by)\\s+(?:spring|summer|fall|winter|may|june|december)?\\s*(2023|2024|2025|2026)\\b(?!.{0,40}2027)/i,\n    /\\b(?:class|batch)\\s+of\\s+(2023|2024|2025|2026)\\b(?!.{0,40}2027)/i,\n  ];\n  for (const re of patterns) {\n    const m = md.match(re);\n    if (m) return `Incompatible graduation year requirement: \"${m[0].slice(0, 70)}\" (profile is 2027 B.Tech IT)`;\n  }\n  return '';\n}\n\nfunction checkCgpaBlocker(md) {\n  // User has 7.8 CGPA\n  const cgpaMatches = [...md.matchAll(/(?:minimum|min\\.?|at\\s+least|>=?)\\s*(?:cgpa|cpi|gpa)\\s*(?:of\\s*)?(\\d+(?:\\.\\d+)?)|(?:\\b(\\d+(?:\\.\\d+)?)\\s*\\+?\\s*(?:cgpa|cpi)\\s*(?:or\\s+above|and\\s+above|minimum|required))/gi)];\n  for (const m of cgpaMatches) {\n    const val = Number.parseFloat(m[1] || m[2]);\n    if (Number.isFinite(val)) {\n      if (val > 7.8 && val <= 10.0) {\n        return `Minimum CGPA requirement (${val}) exceeds 7.8 CGPA`;\n      }\n      if (val >= 3.5 && val <= 4.0) {\n        return `Minimum 4.0-scale GPA requirement (${val}) likely exceeds 7.8/10 CGPA`;\n      }\n    }\n  }\n  const pctMatch = md.match(/(?:minimum|min\\.?|at\\s+least|>=?)\\s*(8[0-9]|9[0-9])%\\s*(?:in\\s+b\\.?tech|aggregate|marks|throughout)/i);\n  if (pctMatch) {\n    return `Minimum percentage requirement (${pctMatch[1]}%) exceeds 7.8 CGPA`;\n  }\n  return '';\n}\n\nfunction checkMandatoryExperience(title, md) {\n  const isEntryOrIntern = /\\b(intern|internship|new\\s*grad|graduate|entry[-\\s]?level|sde[-\\s]?1|sde\\s+i\\b|fresher|0[-–]1\\s*year|0[-–]2\\s*year|university\\s+grad|campus)\\b/i.test(`${title} ${md.slice(0, 1200)}`);\n\n  // Catch explicit senior titles that slipped past pre-filter\n  if (/\\b(senior|sr\\.?|staff|principal|lead|manager|director|architect|sde[-\\s]?(?:2|3|ii|iii))\\b/i.test(title)) {\n    return `Senior/experienced role title: \"${title.slice(0, 70)}\"`;\n  }\n\n  const expRegexes = [\n    /(?:minimum(?:\\s+of)?|at\\s+least|requires?\\s+)(\\d+)\\s*\\+?\\s*(?:to\\s*\\d+\\s*)?years?\\s+(?:of\\s+)?(?:professional|industry|relevant|commercial|full[-\\s]?time|hands[-\\s]?on|production|software)?\\s*(?:engineering\\s+|development\\s+)?experience/gi,\n    /\\b(\\d+)\\s*\\+\\s*years?\\s+(?:of\\s+)?(?:professional|industry|relevant|commercial|full[-\\s]?time|hands[-\\s]?on|production|software)?\\s*(?:engineering\\s+|development\\s+)?experience/gi,\n    /\\b(\\d+)\\s*[-–to]+\\s*(\\d+)\\s*years?\\s+(?:of\\s+)?(?:professional|industry|relevant|full[-\\s]?time|software)?\\s*(?:engineering\\s+|development\\s+)?experience/gi,\n  ];\n\n  for (const re of expRegexes) {\n    for (const m of md.matchAll(re)) {\n      const minYrs = Number.parseInt(m[1], 10);\n      if (!Number.isFinite(minYrs)) continue;\n      if (minYrs >= 3) {\n        return `Mandatory experience requirement (${m[0].slice(0, 60)})`;\n      }\n      if (minYrs === 2 && !isEntryOrIntern) {\n        return `Mandatory 2+ years non-entry experience (${m[0].slice(0, 60)})`;\n      }\n    }\n  }\n  return '';\n}\n\nfunction checkExpiredDeadline(md, todayIso) {\n  const m = md.match(/(?:apply\\s+by|application\\s+deadline|closes?\\s+on|deadline\\s*:)\\s*([A-Z][a-z]+\\s+\\d{1,2},?\\s+20\\d{2}|20\\d{2}-\\d{2}-\\d{2})/i);\n  if (!m) return '';\n  const parsed = Date.parse(m[1]);\n  const todayMs = Date.parse(`${todayIso}T00:00:00Z`);\n  if (Number.isFinite(parsed) && Number.isFinite(todayMs) && parsed < todayMs - 86400000) {\n    return `Application deadline has passed (${m[1]})`;\n  }\n  return '';\n}\n\nfunction computeRuleScore(title, md) {\n  const blob = `${title}\\n${md}`.toLowerCase();\n  let score = 0;\n  const matched = [];\n  const rules = [\n    { re: /\\b(golang|go\\s+developer|go\\s+engineer|go\\s+microservices|written\\s+in\\s+go|experience\\s+with\\s+go\\b|gin\\b)/, pts: 16, tag: 'Go / Gin' },\n    { re: /\\b(microservices?|event[-\\s]driven|saga\\b|transactional\\s+outbox)\\b/, pts: 10, tag: 'Microservices / Event-Driven' },\n    { re: /\\bdistributed\\s+systems?\\b/, pts: 10, tag: 'Distributed Systems' },\n    { re: /\\b(grpc|protobuf|protocol\\s+buffers|websockets?)\\b/, pts: 10, tag: 'gRPC / WebSockets' },\n    { re: /\\b(redis|redis\\s+streams)\\b/, pts: 8, tag: 'Redis' },\n    { re: /\\b(postgresql|postgres|postgis|pgvector|pgbouncer|mongodb)\\b/, pts: 8, tag: 'PostgreSQL / pgvector / MongoDB' },\n    { re: /\\bkafka\\b/, pts: 10, tag: 'Kafka' },\n    { re: /\\b(docker|kubernetes|k8s|gke|eks|terraform|ci\\/cd|github\\s+actions)\\b/, pts: 8, tag: 'Docker / K8s / Infra' },\n    { re: /\\b(aws|amazon\\s+web\\s+services|s3\\b)\\b/, pts: 6, tag: 'AWS' },\n    { re: /\\b(security\\s+testing|appsec|application\\s+security|jwt\\b|rbac|row\\s+level\\s+security|testcontainers|supabase|owasp)\\b/, pts: 6, tag: 'Security / Testing' },\n    { re: /\\bpython\\b/, pts: 8, tag: 'Python' },\n    { re: /\\b(fastapi|node\\.js|nodejs|express\\.js|expressjs)\\b/, pts: 10, tag: 'FastAPI / Node.js' },\n    { re: /\\b(llm|large\\s+language\\s+model|rag|retrieval[-\\s]augmented|voice\\s+ai|deepgram|elevenlabs|llm[-\\s]as[-\\s]a[-\\s]judge|generative\\s+ai|ai\\s+agent|genai|semantic\\s+search)\\b/, pts: 14, tag: 'AI / Voice AI / RAG' },\n    { re: /\\b(forward\\s+deployed|fde\\b|deployment\\s+engineer)\\b/, pts: 16, tag: 'FDE / Forward Deployed' },\n    { re: /\\b(backend\\s+engineer|backend\\s+developer|backend\\s+intern|rest\\s+api|api\\s+design)\\b/, pts: 10, tag: 'Backend Engineering' },\n    { re: /\\b(full[-\\s]?stack|fullstack)\\b/, pts: 10, tag: 'Full-Stack' },\n    { re: /\\b(software\\s+engineer|software\\s+development\\s+engineer|sde[-\\s]?1|sde\\s+intern|data\\s+structures|algorithms)\\b/, pts: 10, tag: 'SDE / DSA' },\n    { re: /\\b(react|reactjs|next\\.js|nextjs|typescript|javascript)\\b/, pts: 8, tag: 'React / Next.js / TS' },\n    { re: /\\b(intern|internship|new\\s*grad|2027|sde[-\\s]?1|sde\\s+i\\b|graduate\\s+software|entry[-\\s]?level|junior|associate)\\b/, pts: 15, tag: 'Intern/New-Grad Fit' },\n    { re: /\\b(india|delhi|ncr|noida|gurgaon|gurugram|bengaluru|bangalore|hyderabad|pune|mumbai|remote|london|singapore|relocation|visa\\s+sponsorship)\\b/, pts: 8, tag: 'India/Intl Location' },\n  ];\n  for (const r of rules) {\n    if (r.re.test(blob)) {\n      score += r.pts;\n      matched.push(r.tag);\n    }\n  }\n  return { score: Math.min(100, score), matched };\n}\n\nconst qualified = [];\n\nfor (let i = 0; i < scrapeResponses.length; i++) {\n  const resp = scrapeResponses[i].json || {};\n  const input = scrapeInputs[i]?.json || {};\n  const normUrl = input.normalized_url || '';\n\n  const statusCode = Number(resp.data?.metadata?.statusCode ?? resp.metadata?.statusCode ?? 0);\n  const markdown = String(resp.data?.markdown || resp.markdown || '').trim();\n  const pageTitle = String(resp.data?.metadata?.title || resp.metadata?.title || input.search_title || '').trim();\n\n  if (resp.error || resp.success === false) {\n    runMeta.errors_count += 1;\n    seenRecords.push({\n      normalized_url: normUrl,\n      raw_url: input.url,\n      first_seen_at_ist: cfg.run_timestamp_ist,\n      category: input.category,\n      outcome: 'SCRAPE_FAILED_UNVERIFIED',\n      reason: `Firecrawl scrape failed: ${String(resp.error?.message || resp.error || 'unknown error').slice(0, 120)}`,\n      run_id: cfg.run_id,\n    });\n    continue;\n  }\n\n  // Successful scrape counts as 1 credit (or provider-reported creditsUsed)\n  runMeta.urls_scraped += 1;\n  runMeta.firecrawl_scrapes_count += 1;\n  runMeta.firecrawl_scrape_credits += Number.isFinite(Number(resp.creditsUsed)) ? Number(resp.creditsUsed) : 1;\n\n  if ((statusCode && (statusCode < 200 || statusCode >= 300)) || markdown.length < 250) {\n    seenRecords.push({\n      normalized_url: normUrl,\n      raw_url: input.url,\n      first_seen_at_ist: cfg.run_timestamp_ist,\n      category: input.category,\n      outcome: 'SCRAPE_FAILED_UNVERIFIED',\n      reason: `Unverified page (HTTP ${statusCode || 'unknown'}, markdown length ${markdown.length})`,\n      run_id: cfg.run_id,\n    });\n    continue;\n  }\n\n  let rejectReason = '';\n  for (const re of EXPIRED_PATTERNS) {\n    if (re.test(markdown)) {\n      rejectReason = `Expired/closed posting matched: ${re.source.slice(0, 50)}`;\n      break;\n    }\n  }\n  if (!rejectReason) rejectReason = checkExpiredDeadline(markdown, cfg.run_date_ist);\n  if (!rejectReason) rejectReason = checkIncompatibleGradYear(markdown);\n  if (!rejectReason) rejectReason = checkCgpaBlocker(markdown);\n  if (!rejectReason) rejectReason = checkMandatoryExperience(pageTitle, markdown);\n  if (!rejectReason) {\n    for (const b of CLEARANCE_OR_CERT_BLOCKERS) {\n      if (b.re.test(markdown)) {\n        rejectReason = b.reason;\n        break;\n      }\n    }\n  }\n\n  const ruleEval = computeRuleScore(pageTitle, markdown);\n  if (!rejectReason && ruleEval.score < cfg.min_rule_score) {\n    rejectReason = `Low rule-based profile affinity (${ruleEval.score} < ${cfg.min_rule_score})`;\n  }\n\n  if (rejectReason) {\n    seenRecords.push({\n      normalized_url: normUrl,\n      raw_url: input.url,\n      first_seen_at_ist: cfg.run_timestamp_ist,\n      category: input.category,\n      outcome: 'RULE_FILTER_REJECTED',\n      reason: rejectReason,\n      run_id: cfg.run_id,\n    });\n    continue;\n  }\n\n  const extractedEmails = extractVerifiedEmails(markdown);\n  const truncatedMarkdown = markdown.slice(0, 9000);\n\n  qualified.push({\n    url: input.url,\n    normalized_url: normUrl,\n    category: input.category,\n    category_label: input.category_label,\n    page_title: pageTitle,\n    http_status: statusCode || 200,\n    scrape_verified_open: true,\n    rule_score: ruleEval.score,\n    rule_matched_tags: ruleEval.matched,\n    extracted_emails: extractedEmails,\n    primary_verified_email: extractedEmails[0] || '',\n    scraped_markdown: truncatedMarkdown,\n  });\n}\n\nqualified.sort((a, b) => b.rule_score - a.rule_score);\nrunMeta.passed_rule_filter = qualified.length;\n\nconst geminiCap = Math.min(cfg.max_gemini_calls_per_run, runMeta.remaining_gemini_calls);\nconst selectedForGemini = qualified.slice(0, geminiCap);\n\nif (qualified.length > selectedForGemini.length) {\n  runMeta.notes.push(`Capped Gemini scoring to ${selectedForGemini.length}/${qualified.length} rule-qualified jobs`);\n}\n\nif (selectedForGemini.length === 0) {\n  runMeta.notes.push(`Scraped ${runMeta.urls_scraped} URLs; 0 passed cheap rule-based filtering`);\n  return [{\n    json: {\n      skip_gemini: true,\n      run_meta: runMeta,\n      seen_records: seenRecords,\n    },\n  }];\n}\n\nconst candidateProfile = `\nCandidate Resume Profile:\n- Name: ${cfg.candidate_name} (Delhi, India | Open to Relocation globally & across India)\n- Education: B.Tech Information Technology, JSS Academy of Technical Education, Noida (Sep 2023 - Jun 2027, CGPA: 7.8/10)\n- Experience — Credes, Backend Developer Intern (Remote, May 2026 - Dec 2026):\n  * Found critical RS256 JWT algorithm confusion flaw (HMAC public-key downgrade); built a Testcontainers E2E security suite catching 9 vulnerabilities & 2 functional bugs across 5 production Go microservices pre-deployment.\n  * Engineered a 60s bounded dispatch FSM across 3 microservices using Redis GEORADIUS, 30s soft-holds, and gRPC ReserveWorker atomic transitions (zero orphaned matches under concurrent load).\n  * Audited Supabase and patched a severe Row Level Security (RLS) vulnerability preventing unauthorized DELETE via public anon key.\n  * Built atomic worker deactivation cascade (6 cross-entity state transitions in 1 call) and a multi-hub scheduling algorithm with Haversine travel-time constraints cutting unserviceable bookings by 60% in Delhi NCR pilot.\n- Key Projects:\n  1. VoxAssess (Real-Time Voice AI & RAG — Go, TypeScript, Next.js, WebSockets, LLMs, pgvector, Redis, PostgreSQL): streaming zero-alloc sentence boundary TTS cut first-audio latency 754ms -> 274ms (20 trials); speculative dense RAG prefetching with 768-dim pgvector + Redis cut retrieval 45.4ms -> 0.6ms; 5-way scatter-gather LLM-as-a-Judge (5.0x speedup) with PostgreSQL Transactional Outbox & verbatim citation grounding cut false accepts 80% -> 0%.\n  2. DeployHub (Automated Cloud Deployment Platform — Python, FastAPI, Kafka, Redis, PostgreSQL, PgBouncer, Docker, AWS S3, Caddy): 5-microservice Kafka orchestrator with isolated Docker sandboxes (512MB/1CPU); idempotent GitHub webhooks under 16 concurrent replays (HMAC-SHA256 + Redis locks -> 1 build); handled 500-2,000 concurrent requests via PgBouncer; 200-500ms S3 rollbacks.\n  3. UrbanPrime (Real-Time Ride-Hailing Microservices — Go, gRPC, Protobuf, Redis, PostgreSQL, Centrifugo, APISIX, OSRM, Stripe, Docker): sustained 1,667 GPS updates/sec at 24ms P95 across 5,000 drivers with zero DB writes; distributed Saga across 6 Go microservices rolling back Stripe holds & driver assignments; zero lost events via Redis Streams + DLQ.\n- Competitive Programming: LeetCode peak 1834 (Top 6.5% globally, 1,000+ problems solved); CodeChef 3-Star (peak 1635).\n- Technical Skills:\n  * Languages: Go (Golang), Python, TypeScript, JavaScript, C++ (OOP), SQL\n  * Backend/Systems: Go (Gin), FastAPI, Node.js, Express.js, gRPC+Protobuf, REST, WebSockets, Kafka, Microservices, Event-Driven Architecture, Casbin RBAC, Testcontainers, Supabase\n  * Databases/Caching: PostgreSQL, MongoDB, Redis, PostGIS, pgvector, Drizzle, Prisma, SQLAlchemy, ACID Transactions, PgBouncer\n  * Frontend: React.js, Next.js, TypeScript, Shadcn UI, SWR, SSR\n  * AI/LLM: Real-Time Voice AI (Deepgram, ElevenLabs), LLM Orchestration (Groq, OpenAI, Claude, Gemini), RAG (pgvector), Semantic Search, Structured Outputs, LLM Evaluation\n  * DevOps/Infra: Docker, Kubernetes (GKE/EKS), Terraform, AWS S3, GitHub Actions CI/CD, Caddy, APISIX, Centrifugo, Linux, Vercel\n- Target Roles: Internships (Summer/Winter/Off-cycle), SDE / SDE-1 / New-Grad Software Engineer, Backend / Go Engineer, Full-Stack Engineer, Forward Deployed Engineer (FDE / Forward Deployed Software Engineer), AI / LLM / RAG / Voice AI Engineer, Graduate Engineering programs\n- Target Locations: India (Delhi NCR, Bengaluru, Hyderabad, Pune, Mumbai, Remote) and International (Remote or Visa/Relocation friendly)\n- Links: LinkedIn=${cfg.candidate_linkedin_url || 'N/A'}, GitHub=${cfg.candidate_github_url || 'N/A'}, Portfolio=${cfg.candidate_portfolio_url || 'N/A'}, LeetCode=${cfg.candidate_leetcode_url || 'N/A'}\n`.trim();\n\nconst systemPrompt = `You are a strict, truthful technical recruiting analyst helping Ashu Panchal (2027 B.Tech IT student) evaluate scraped job postings.\n\nCRITICAL TRUTHFULNESS RULES (NEVER VIOLATE):\n1. NEVER fabricate, guess, or infer a recruiter email address (such as recruiting@company.com or hr@company.com). Set verified_recruiter_email to \"\" unless a real email address appears VERBATIM inside the scraped job page text.\n2. NEVER claim an unverified, closed, expired, login-walled, or unclear job is open. Set verified_open to false and is_expired_or_closed to true if there is any doubt.\n3. Reject roles that explicitly exclude 2027 graduates, require > 7.8 CGPA, require 2+ years mandatory full-time experience (when not an intern/new-grad/0-2yr role), or require unavailable certifications/clearances/citizenship.\n4. Tailor why_me_answer, application_cover_note, and cold_email_body by selecting the 1-2 MOST relevant verified achievements from the resume for THAT specific role (e.g., Credes 5 Go microservices / JWT Testcontainers / 60s dispatch FSM & UrbanPrime 1,667 GPS/s for Backend/Go; VoxAssess 754ms->274ms Voice AI & 45.4ms->0.6ms pgvector RAG & 5x LLM-as-a-Judge for AI/LLM & FDE; DeployHub FastAPI/Kafka + Next.js/React/TS for Full-Stack; LeetCode 1834 Top 6.5% + Credes for SDE/Grad). Never invent fake metrics or experience.\n\n${candidateProfile}`;\n\nconst responseSchema = {\n  type: 'object',\n  required: [\n    'company',\n    'role_title',\n    'location',\n    'region',\n    'role_type',\n    'verified_open',\n    'is_expired_or_closed',\n    'graduation_year_compatible',\n    'experience_compatible',\n    'match_score',\n    'recommendation',\n    'matched_skills',\n    'missing_skills_or_gaps',\n    'match_reasoning',\n    'verified_recruiter_email',\n    'why_me_answer',\n    'application_cover_note',\n    'cold_email_subject',\n    'cold_email_body',\n  ],\n  properties: {\n    company: { type: 'string' },\n    role_title: { type: 'string' },\n    location: { type: 'string' },\n    region: { type: 'string', enum: ['India', 'International', 'Remote'] },\n    role_type: { type: 'string', enum: ['Internship', 'SDE-1 / New Grad', 'Backend Engineer', 'Full-Stack Engineer', 'Forward Deployed Engineer (FDE)', 'AI Engineer', 'Graduate Program', 'Other'] },\n    verified_open: { type: 'boolean' },\n    is_expired_or_closed: { type: 'boolean' },\n    graduation_year_compatible: { type: 'boolean' },\n    experience_compatible: { type: 'boolean' },\n    match_score: { type: 'integer' },\n    recommendation: { type: 'string', enum: ['STRONG_MATCH', 'GOOD_MATCH', 'WEAK_MATCH', 'REJECT'] },\n    matched_skills: { type: 'array', items: { type: 'string' } },\n    missing_skills_or_gaps: { type: 'array', items: { type: 'string' } },\n    match_reasoning: { type: 'string' },\n    verified_recruiter_email: { type: 'string' },\n    why_me_answer: { type: 'string' },\n    application_cover_note: { type: 'string' },\n    cold_email_subject: { type: 'string' },\n    cold_email_body: { type: 'string' },\n  },\n};\n\nreturn selectedForGemini.map((job, idx) => {\n  const userPrompt = `Evaluate this scraped job page as of ${cfg.run_date_ist}.\n\nCategory: ${job.category_label}\nApplication URL: ${job.url}\nPage Title: ${job.page_title}\nVerbatim Emails Found by Regex on Page: ${job.extracted_emails.length > 0 ? job.extracted_emails.join(', ') : 'NONE'}\n\n--- SCRAPED JOB PAGE MARKDOWN ---\n${job.scraped_markdown}\n--- END MARKDOWN ---\n\nReturn valid JSON matching the schema. If no real hiring email appears verbatim in the markdown above, verified_recruiter_email MUST be \"\".`;\n\n  return {\n    json: {\n      skip_gemini: false,\n      ...job,\n      gemini_model: cfg.gemini_model,\n      gemini_request_body: {\n        systemInstruction: {\n          parts: [{ text: systemPrompt }],\n        },\n        contents: [\n          {\n            role: 'user',\n            parts: [{ text: userPrompt }],\n          },\n        ],\n        generationConfig: {\n          temperature: 0.2,\n          maxOutputTokens: 2048,\n          responseMimeType: 'application/json',\n          responseSchema,\n        },\n      },\n      run_meta: idx === 0 ? runMeta : undefined,\n      seen_records: idx === 0 ? seenRecords : undefined,\n    },\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2300,
+        80
+      ],
+      "id": "node-rule-filter",
+      "name": "Post-Scrape Rule Filter & Scorer"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-gemini",
+              "leftValue": "={{ $json.skip_gemini !== true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2540,
+        80
+      ],
+      "id": "node-if-has-gemini",
+      "name": "Has Jobs for Gemini?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.gemini_model }}:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.gemini_request_body) }}",
+        "options": {
+          "timeout": 60000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 5000
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2780,
+        20
+      ],
+      "id": "node-gemini-score",
+      "name": "Gemini Score & Personalize",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 6000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const geminiResponses = $input.all();\nconst jobInputs = $('Post-Scrape Rule Filter & Scorer').all();\nconst runMeta = JSON.parse(JSON.stringify(jobInputs[0].json.run_meta));\nconst cfg = runMeta.cfg;\nconst seenRecords = [...(jobInputs[0].json.seen_records || [])];\n\nconst EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$/;\nconst GENERIC_LOCAL_RE = /^(no[-_.]?reply|donotreply|support|privacy|legal|security|abuse|billing|sales|marketing|example)$/i;\n\nfunction verifyVerbatimEmail(candidateEmail, scrapedMarkdown, extractedEmails) {\n  const mdLower = (scrapedMarkdown || '').toLowerCase();\n  const clean = String(candidateEmail || '').trim();\n  if (clean && EMAIL_RE.test(clean)) {\n    const local = clean.split('@')[0].toLowerCase();\n    if (!GENERIC_LOCAL_RE.test(local) && mdLower.includes(clean.toLowerCase())) {\n      return { email: clean, source: 'VERIFIED_ON_PAGE', strippedHallucination: false };\n    }\n    // Gemini returned an email not verbatim on the page -> strip it!\n    const fallback = (extractedEmails || []).find((e) => mdLower.includes(e.toLowerCase())) || '';\n    return {\n      email: fallback,\n      source: fallback ? 'VERIFIED_ON_PAGE' : 'NONE_FOUND_ON_PAGE',\n      strippedHallucination: true,\n    };\n  }\n  const fallback = (extractedEmails || []).find((e) => mdLower.includes(e.toLowerCase())) || '';\n  return {\n    email: fallback,\n    source: fallback ? 'VERIFIED_ON_PAGE' : 'NONE_FOUND_ON_PAGE',\n    strippedHallucination: false,\n  };\n}\n\nfunction parseGeminiJson(resp) {\n  const rawText = resp?.candidates?.[0]?.content?.parts?.[0]?.text;\n  if (!rawText || typeof rawText !== 'string') {\n    throw new Error('Empty Gemini response text');\n  }\n  const stripped = rawText.trim().replace(/^```json\\s*/i, '').replace(/^```\\s*/i, '').replace(/\\s*```$/i, '');\n  return JSON.parse(stripped);\n}\n\nconst evaluated = [];\n\nfor (let i = 0; i < geminiResponses.length; i++) {\n  const resp = geminiResponses[i].json || {};\n  const job = jobInputs[i]?.json || {};\n\n  if (resp.error || !resp.candidates) {\n    runMeta.errors_count += 1;\n    seenRecords.push({\n      normalized_url: job.normalized_url,\n      raw_url: job.url,\n      first_seen_at_ist: cfg.run_timestamp_ist,\n      category: job.category,\n      outcome: 'GEMINI_ERROR',\n      reason: `Gemini API error: ${String(resp.error?.message || resp.error || 'no candidates').slice(0, 120)}`,\n      run_id: cfg.run_id,\n    });\n    continue;\n  }\n\n  runMeta.gemini_calls_run += 1;\n  runMeta.gemini_scored += 1;\n  runMeta.gemini_tokens_run += Number(resp.usageMetadata?.totalTokenCount || 0);\n\n  let parsed;\n  try {\n    parsed = parseGeminiJson(resp);\n  } catch (err) {\n    runMeta.errors_count += 1;\n    seenRecords.push({\n      normalized_url: job.normalized_url,\n      raw_url: job.url,\n      first_seen_at_ist: cfg.run_timestamp_ist,\n      category: job.category,\n      outcome: 'GEMINI_ERROR',\n      reason: `JSON parse failed: ${err.message.slice(0, 100)}`,\n      run_id: cfg.run_id,\n    });\n    continue;\n  }\n\n  const score = Math.max(0, Math.min(100, Number.parseInt(String(parsed.match_score ?? 0), 10) || 0));\n\n  // HARD ANTI-HALLUCINATION GUARDRAIL #1: Never claim unverified/closed jobs are open\n  const verifiedOpen = Boolean(\n    job.scrape_verified_open === true\n    && parsed.verified_open === true\n    && parsed.is_expired_or_closed !== true\n  );\n\n  // HARD ANTI-HALLUCINATION GUARDRAIL #2: Never fabricate recruiter emails\n  const emailCheck = verifyVerbatimEmail(\n    parsed.verified_recruiter_email,\n    job.scraped_markdown,\n    job.extracted_emails\n  );\n  if (emailCheck.strippedHallucination) {\n    runMeta.notes.push(`Stripped unverified email returned by LLM for ${job.normalized_url}`);\n  }\n\n  const compatible = parsed.graduation_year_compatible !== false && parsed.experience_compatible !== false;\n  const qualifiesToSave = Boolean(\n    verifiedOpen\n    && compatible\n    && parsed.recommendation !== 'REJECT'\n    && score >= cfg.min_save_score\n  );\n  const qualifiesForDraft = Boolean(\n    qualifiesToSave\n    && score >= cfg.min_draft_score\n    && !cfg.dry_run_no_drafts\n  );\n\n  const outcome = !verifiedOpen\n    ? 'GEMINI_REJECTED'\n    : !compatible || parsed.recommendation === 'REJECT'\n      ? 'GEMINI_REJECTED'\n      : qualifiesToSave\n        ? 'QUALIFIED_SAVED'\n        : 'LOW_SCORE_BELOW_THRESHOLD';\n\n  seenRecords.push({\n    normalized_url: job.normalized_url,\n    raw_url: job.url,\n    first_seen_at_ist: cfg.run_timestamp_ist,\n    category: job.category,\n    outcome,\n    reason: `score=${score}, rec=${parsed.recommendation}, open=${verifiedOpen}: ${String(parsed.match_reasoning || '').slice(0, 120)}`,\n    run_id: cfg.run_id,\n  });\n\n  if (qualifiesToSave) runMeta.jobs_saved += 1;\n  if (qualifiesForDraft) runMeta.drafts_eligible += 1;\n\n  const hasVerifiedEmail = Boolean(emailCheck.email);\n  const rawSubject = String(parsed.cold_email_subject || `Application for ${parsed.role_title || job.page_title} - ${cfg.candidate_name}`).trim();\n  const rawBody = String(parsed.cold_email_body || '').trim();\n\n  const signatureLines = [\n    cfg.candidate_linkedin_url ? `LinkedIn: ${cfg.candidate_linkedin_url}` : '',\n    cfg.candidate_github_url ? `GitHub: ${cfg.candidate_github_url}` : '',\n    cfg.candidate_portfolio_url ? `Portfolio: ${cfg.candidate_portfolio_url}` : '',\n    cfg.candidate_leetcode_url ? `LeetCode: ${cfg.candidate_leetcode_url}` : '',\n    cfg.candidate_resume_url ? `Resume: ${cfg.candidate_resume_url}` : '',\n  ].filter(Boolean);\n\n  const footer = [\n    signatureLines.length > 0 ? `\\n${signatureLines.join(' | ')}` : '',\n    `\\n---\\nJob Link: ${job.url}\\nMatch Score: ${score}/100 (${parsed.recommendation})`,\n  ].join('');\n\n  const draftSubject = hasVerifiedEmail ? rawSubject : `[ADD VERIFIED RECIPIENT] ${rawSubject}`;\n  const draftHeader = hasVerifiedEmail\n    ? ''\n    : '[NOTE: No verified recruiter email was found on the job page. Paste a verified hiring contact email in the To field before sending.]\\n\\n';\n\n  evaluated.push({\n    discovered_at_ist: cfg.run_timestamp_ist,\n    category: job.category,\n    company: String(parsed.company || 'Unknown Company').trim(),\n    role_title: String(parsed.role_title || job.page_title || 'Unknown Role').trim(),\n    location: String(parsed.location || 'Not specified').trim(),\n    region: String(parsed.region || 'Remote').trim(),\n    role_type: String(parsed.role_type || 'Other').trim(),\n    application_url: job.url,\n    normalized_url: job.normalized_url,\n    verification_status: verifiedOpen ? 'VERIFIED_OPEN' : 'UNVERIFIED_OR_CLOSED',\n    match_score: score,\n    rule_score: job.rule_score,\n    recommendation: String(parsed.recommendation || 'REJECT').trim(),\n    matched_skills: Array.isArray(parsed.matched_skills) ? parsed.matched_skills.join(', ') : '',\n    missing_skills_or_gaps: Array.isArray(parsed.missing_skills_or_gaps) ? parsed.missing_skills_or_gaps.join(', ') : '',\n    match_reasoning: String(parsed.match_reasoning || '').trim(),\n    verified_recruiter_email: emailCheck.email,\n    recruiter_email_source: emailCheck.source,\n    why_me_answer: String(parsed.why_me_answer || '').trim(),\n    application_cover_note: String(parsed.application_cover_note || '').trim(),\n    cold_email_subject: rawSubject,\n    cold_email_body: rawBody,\n    gmail_draft_id: '',\n    application_status: qualifiesForDraft ? 'Pending Draft' : 'New',\n    run_id: cfg.run_id,\n    qualifies_to_save: qualifiesToSave,\n    qualifies_for_draft: qualifiesForDraft,\n    draft_to: emailCheck.email,\n    draft_subject: draftSubject,\n    draft_body: `${draftHeader}${rawBody}${footer}`,\n  });\n}\n\nif (evaluated.length === 0) {\n  runMeta.notes.push('All Gemini calls failed or returned unparseable output');\n  return [{\n    json: {\n      qualifies_to_save: false,\n      qualifies_for_draft: false,\n      run_meta: runMeta,\n      seen_records: seenRecords,\n    },\n  }];\n}\n\nreturn evaluated.map((row, idx) => ({\n  json: {\n    ...row,\n    run_meta: idx === 0 ? runMeta : undefined,\n    seen_records: idx === 0 ? seenRecords : undefined,\n  },\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3020,
+        20
+      ],
+      "id": "node-verify-gemini",
+      "name": "Verify Gemini Output & Guardrails"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-qualified-job",
+              "leftValue": "={{ Boolean($json.qualifies_to_save) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3280,
+        -140
+      ],
+      "id": "node-if-qualified",
+      "name": "Qualified Verified Job?"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Jobs",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "discovered_at_ist": "={{ $json.discovered_at_ist }}",
+            "category": "={{ $json.category }}",
+            "company": "={{ $json.company }}",
+            "role_title": "={{ $json.role_title }}",
+            "location": "={{ $json.location }}",
+            "region": "={{ $json.region }}",
+            "role_type": "={{ $json.role_type }}",
+            "application_url": "={{ $json.application_url }}",
+            "normalized_url": "={{ $json.normalized_url }}",
+            "verification_status": "={{ $json.verification_status }}",
+            "match_score": "={{ $json.match_score }}",
+            "rule_score": "={{ $json.rule_score }}",
+            "recommendation": "={{ $json.recommendation }}",
+            "matched_skills": "={{ $json.matched_skills }}",
+            "missing_skills_or_gaps": "={{ $json.missing_skills_or_gaps }}",
+            "match_reasoning": "={{ $json.match_reasoning }}",
+            "verified_recruiter_email": "={{ $json.verified_recruiter_email }}",
+            "recruiter_email_source": "={{ $json.recruiter_email_source }}",
+            "why_me_answer": "={{ $json.why_me_answer }}",
+            "application_cover_note": "={{ $json.application_cover_note }}",
+            "cold_email_subject": "={{ $json.cold_email_subject }}",
+            "cold_email_body": "={{ $json.cold_email_body }}",
+            "gmail_draft_id": "={{ $json.gmail_draft_id }}",
+            "application_status": "={{ $json.application_status }}",
+            "run_id": "={{ $json.run_id }}"
+          },
+          "matchingColumns": [
+            "normalized_url"
+          ],
+          "schema": [
+            {
+              "id": "discovered_at_ist",
+              "displayName": "discovered_at_ist",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "role_title",
+              "displayName": "role_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "region",
+              "displayName": "region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "role_type",
+              "displayName": "role_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "application_url",
+              "displayName": "application_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "normalized_url",
+              "displayName": "normalized_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "verification_status",
+              "displayName": "verification_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "match_score",
+              "displayName": "match_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "rule_score",
+              "displayName": "rule_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "recommendation",
+              "displayName": "recommendation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "matched_skills",
+              "displayName": "matched_skills",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "missing_skills_or_gaps",
+              "displayName": "missing_skills_or_gaps",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "match_reasoning",
+              "displayName": "match_reasoning",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "verified_recruiter_email",
+              "displayName": "verified_recruiter_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "recruiter_email_source",
+              "displayName": "recruiter_email_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "why_me_answer",
+              "displayName": "why_me_answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "application_cover_note",
+              "displayName": "application_cover_note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "cold_email_subject",
+              "displayName": "cold_email_subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "cold_email_body",
+              "displayName": "cold_email_body",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "gmail_draft_id",
+              "displayName": "gmail_draft_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "application_status",
+              "displayName": "application_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3520,
+        -160
+      ],
+      "id": "node-save-jobs",
+      "name": "Save Verified Job to Sheets",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const savedRows = $input.all();\nconst qualifiedItems = $('Qualified Verified Job?').all();\nconst byUrl = new Map();\nfor (const item of qualifiedItems) {\n  if (item.json?.normalized_url) {\n    byUrl.set(item.json.normalized_url, item.json);\n  }\n}\n\nconst out = [];\nfor (const row of savedRows) {\n  const url = row.json?.normalized_url;\n  const orig = url ? byUrl.get(url) : null;\n  if (orig) {\n    out.push({ json: orig });\n  }\n}\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3760,
+        -160
+      ],
+      "id": "node-restore-draft-ctx",
+      "name": "Restore Job Context for Draft"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-eligible-draft",
+              "leftValue": "={{ Boolean($json.qualifies_for_draft) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3980,
+        -160
+      ],
+      "id": "node-if-draft",
+      "name": "Eligible for Gmail Draft?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-verified-email",
+              "leftValue": "={{ Boolean($json.draft_to) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4200,
+        -160
+      ],
+      "id": "node-if-verified-email",
+      "name": "Has Verified Recruiter Email?"
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{ $json.draft_subject }}",
+        "emailType": "text",
+        "message": "={{ $json.draft_body }}",
+        "options": {
+          "sendTo": "={{ $json.draft_to }}"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        4460,
+        -260
+      ],
+      "id": "node-gmail-draft-verified",
+      "name": "Create Gmail Draft (Verified To)",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{ $json.draft_subject }}",
+        "emailType": "text",
+        "message": "={{ $json.draft_body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        4460,
+        -60
+      ],
+      "id": "node-gmail-draft-unaddressed",
+      "name": "Create Gmail Draft (No Recipient)",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const draftResponses = $input.all();\nconst draftInputs = $('Has Verified Recruiter Email?').all(0);\n\nconst updates = [];\nfor (let i = 0; i < draftResponses.length; i++) {\n  const resp = draftResponses[i].json || {};\n  const job = draftInputs[i]?.json || {};\n  if (!job.normalized_url) continue;\n\n  const draftId = resp.id || resp.draft?.id || '';\n  const failed = Boolean(resp.error || !draftId);\n\n  updates.push({\n    json: {\n      normalized_url: job.normalized_url,\n      gmail_draft_id: failed ? '' : String(draftId),\n      application_status: failed ? 'Draft Failed (Check Logs)' : 'Draft Ready',\n    },\n  });\n}\nreturn updates;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4700,
+        -260
+      ],
+      "id": "node-prepare-verified-draft-update",
+      "name": "Prepare Verified Draft Update"
+    },
+    {
+      "parameters": {
+        "jsCode": "const draftResponses = $input.all();\nconst draftInputs = $('Has Verified Recruiter Email?').all(1);\n\nconst updates = [];\nfor (let i = 0; i < draftResponses.length; i++) {\n  const resp = draftResponses[i].json || {};\n  const job = draftInputs[i]?.json || {};\n  if (!job.normalized_url) continue;\n\n  const draftId = resp.id || resp.draft?.id || '';\n  const failed = Boolean(resp.error || !draftId);\n\n  updates.push({\n    json: {\n      normalized_url: job.normalized_url,\n      gmail_draft_id: failed ? '' : String(draftId),\n      application_status: failed ? 'Draft Failed (Check Logs)' : 'Draft Ready (Add Recipient)',\n    },\n  });\n}\nreturn updates;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4700,
+        -60
+      ],
+      "id": "node-prepare-unaddressed-draft-update",
+      "name": "Prepare Unaddressed Draft Update"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Jobs",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "normalized_url": "={{ $json.normalized_url }}",
+            "gmail_draft_id": "={{ $json.gmail_draft_id }}",
+            "application_status": "={{ $json.application_status }}"
+          },
+          "matchingColumns": [
+            "normalized_url"
+          ],
+          "schema": [
+            {
+              "id": "normalized_url",
+              "displayName": "normalized_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gmail_draft_id",
+              "displayName": "gmail_draft_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "application_status",
+              "displayName": "application_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4960,
+        -160
+      ],
+      "id": "node-update-job-draft-id",
+      "name": "Update Job With Draft ID",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst allSeen = [];\nconst dedup = new Set();\n\nfor (const item of items) {\n  const list = item.json?.seen_records;\n  if (!Array.isArray(list)) continue;\n  for (const rec of list) {\n    if (!rec?.normalized_url || dedup.has(rec.normalized_url)) continue;\n    dedup.add(rec.normalized_url);\n    allSeen.push({ json: rec });\n  }\n}\nreturn allSeen;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3280,
+        180
+      ],
+      "id": "node-prepare-seen",
+      "name": "Prepare Seen URLs"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Seen_URLs",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "normalized_url": "={{ $json.normalized_url }}",
+            "raw_url": "={{ $json.raw_url }}",
+            "first_seen_at_ist": "={{ $json.first_seen_at_ist }}",
+            "category": "={{ $json.category }}",
+            "outcome": "={{ $json.outcome }}",
+            "reason": "={{ $json.reason }}",
+            "run_id": "={{ $json.run_id }}"
+          },
+          "matchingColumns": [
+            "normalized_url"
+          ],
+          "schema": [
+            {
+              "id": "normalized_url",
+              "displayName": "normalized_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "raw_url",
+              "displayName": "raw_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "first_seen_at_ist",
+              "displayName": "first_seen_at_ist",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "outcome",
+              "displayName": "outcome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3520,
+        180
+      ],
+      "id": "node-save-seen",
+      "name": "Save Seen URLs",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst holder = items.find((i) => i.json?.run_meta)?.json;\nif (!holder?.run_meta) {\n  throw new Error('Missing run_meta when building final usage and execution log');\n}\n\nconst m = holder.run_meta;\nconst cfg = m.cfg;\nconst prev = m.month_usage;\n\nconst firecrawlCreditsRun = (m.firecrawl_search_credits || 0) + (m.firecrawl_scrape_credits || 0);\nconst firecrawlCreditsTotal = (prev.firecrawl_credits_used || 0) + firecrawlCreditsRun;\nconst geminiCallsTotal = (prev.gemini_calls || 0) + (m.gemini_calls_run || 0);\n\nconst status = m.errors_count > 0\n  ? 'PARTIAL_ERROR'\n  : (m.jobs_saved > 0 ? 'SUCCESS' : 'SUCCESS_NO_NEW_JOBS');\n\nconst noteParts = [`slot=${cfg.schedule_slot}`, ...(Array.isArray(m.notes) ? m.notes : [])];\nif (m.urls_deferred_by_cap > 0) {\n  noteParts.push(`Deferred ${m.urls_deferred_by_cap} URLs due to daily/monthly scrape cap`);\n}\nif (cfg.dry_run_no_drafts) {\n  noteParts.push('DRY_RUN_NO_DRAFTS=true (Gmail drafts skipped)');\n}\n\nreturn [{\n  json: {\n    // Usage_Limits columns\n    month_yyyy_mm: cfg.month_yyyy_mm,\n    firecrawl_credits_used: firecrawlCreditsTotal,\n    firecrawl_searches: (prev.firecrawl_searches || 0) + (m.firecrawl_searches_count || 0),\n    firecrawl_scrapes: (prev.firecrawl_scrapes || 0) + (m.firecrawl_scrapes_count || 0),\n    gemini_calls: geminiCallsTotal,\n    gemini_tokens_used: (prev.gemini_tokens_used || 0) + (m.gemini_tokens_run || 0),\n    drafts_created: (prev.drafts_created || 0) + (m.drafts_eligible || 0),\n    runs_count: (prev.runs_count || 0) + 1,\n    last_updated_ist: cfg.run_timestamp_ist,\n\n    // Execution_Logs columns\n    run_id: cfg.run_id,\n    timestamp_ist: cfg.run_timestamp_ist,\n    workflow_name: 'Daily Job Discovery & Matching',\n    status,\n    categories_searched: m.categories_searched || 0,\n    urls_discovered: m.urls_discovered || 0,\n    urls_new: m.urls_new || 0,\n    urls_scraped: m.urls_scraped || 0,\n    passed_rule_filter: m.passed_rule_filter || 0,\n    gemini_scored: m.gemini_scored || 0,\n    jobs_saved: m.jobs_saved || 0,\n    drafts_eligible: m.drafts_eligible || 0,\n    firecrawl_credits_run: firecrawlCreditsRun,\n    firecrawl_credits_month_total: firecrawlCreditsTotal,\n    gemini_calls_run: m.gemini_calls_run || 0,\n    gemini_calls_month_total: geminiCallsTotal,\n    errors_count: m.errors_count || 0,\n    notes: noteParts.join(' | ') || 'Completed normally',\n  },\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3280,
+        420
+      ],
+      "id": "node-build-final-log",
+      "name": "Build Final Usage & Log"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Usage_Limits",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "month_yyyy_mm": "={{ $json.month_yyyy_mm }}",
+            "firecrawl_credits_used": "={{ $json.firecrawl_credits_used }}",
+            "firecrawl_searches": "={{ $json.firecrawl_searches }}",
+            "firecrawl_scrapes": "={{ $json.firecrawl_scrapes }}",
+            "gemini_calls": "={{ $json.gemini_calls }}",
+            "gemini_tokens_used": "={{ $json.gemini_tokens_used }}",
+            "drafts_created": "={{ $json.drafts_created }}",
+            "runs_count": "={{ $json.runs_count }}",
+            "last_updated_ist": "={{ $json.last_updated_ist }}"
+          },
+          "matchingColumns": [
+            "month_yyyy_mm"
+          ],
+          "schema": [
+            {
+              "id": "month_yyyy_mm",
+              "displayName": "month_yyyy_mm",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "firecrawl_credits_used",
+              "displayName": "firecrawl_credits_used",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "firecrawl_searches",
+              "displayName": "firecrawl_searches",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "firecrawl_scrapes",
+              "displayName": "firecrawl_scrapes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "gemini_calls",
+              "displayName": "gemini_calls",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "gemini_tokens_used",
+              "displayName": "gemini_tokens_used",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "drafts_created",
+              "displayName": "drafts_created",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "runs_count",
+              "displayName": "runs_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "last_updated_ist",
+              "displayName": "last_updated_ist",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3520,
+        420
+      ],
+      "id": "node-update-usage",
+      "name": "Update Monthly Usage",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Execution_Logs",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "run_id": "={{ $('Build Final Usage & Log').first().json.run_id }}",
+            "timestamp_ist": "={{ $('Build Final Usage & Log').first().json.timestamp_ist }}",
+            "workflow_name": "={{ $('Build Final Usage & Log').first().json.workflow_name }}",
+            "status": "={{ $('Build Final Usage & Log').first().json.status }}",
+            "categories_searched": "={{ $('Build Final Usage & Log').first().json.categories_searched }}",
+            "urls_discovered": "={{ $('Build Final Usage & Log').first().json.urls_discovered }}",
+            "urls_new": "={{ $('Build Final Usage & Log').first().json.urls_new }}",
+            "urls_scraped": "={{ $('Build Final Usage & Log').first().json.urls_scraped }}",
+            "passed_rule_filter": "={{ $('Build Final Usage & Log').first().json.passed_rule_filter }}",
+            "gemini_scored": "={{ $('Build Final Usage & Log').first().json.gemini_scored }}",
+            "jobs_saved": "={{ $('Build Final Usage & Log').first().json.jobs_saved }}",
+            "drafts_eligible": "={{ $('Build Final Usage & Log').first().json.drafts_eligible }}",
+            "firecrawl_credits_run": "={{ $('Build Final Usage & Log').first().json.firecrawl_credits_run }}",
+            "firecrawl_credits_month_total": "={{ $('Build Final Usage & Log').first().json.firecrawl_credits_month_total }}",
+            "gemini_calls_run": "={{ $('Build Final Usage & Log').first().json.gemini_calls_run }}",
+            "gemini_calls_month_total": "={{ $('Build Final Usage & Log').first().json.gemini_calls_month_total }}",
+            "errors_count": "={{ $('Build Final Usage & Log').first().json.errors_count }}",
+            "notes": "={{ $('Build Final Usage & Log').first().json.notes }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "timestamp_ist",
+              "displayName": "timestamp_ist",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "categories_searched",
+              "displayName": "categories_searched",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "urls_discovered",
+              "displayName": "urls_discovered",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "urls_new",
+              "displayName": "urls_new",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "urls_scraped",
+              "displayName": "urls_scraped",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "passed_rule_filter",
+              "displayName": "passed_rule_filter",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gemini_scored",
+              "displayName": "gemini_scored",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "jobs_saved",
+              "displayName": "jobs_saved",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "drafts_eligible",
+              "displayName": "drafts_eligible",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "firecrawl_credits_run",
+              "displayName": "firecrawl_credits_run",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "firecrawl_credits_month_total",
+              "displayName": "firecrawl_credits_month_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gemini_calls_run",
+              "displayName": "gemini_calls_run",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gemini_calls_month_total",
+              "displayName": "gemini_calls_month_total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "errors_count",
+              "displayName": "errors_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3760,
+        420
+      ],
+      "id": "node-append-log",
+      "name": "Append Execution Log",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "3x Daily IST Schedule (11AM/4PM/8PM)": {
+      "main": [
+        [
+          {
+            "node": "Init Run Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test Trigger": {
+      "main": [
+        [
+          {
+            "node": "Init Run Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Init Run Context": {
+      "main": [
+        [
+          {
+            "node": "Read Monthly Usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Monthly Usage": {
+      "main": [
+        [
+          {
+            "node": "Read Seen URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Seen URLs": {
+      "main": [
+        [
+          {
+            "node": "Read Existing Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Existing Jobs": {
+      "main": [
+        [
+          {
+            "node": "Check Budget & Build Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Budget & Build Queries": {
+      "main": [
+        [
+          {
+            "node": "Budget Available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Budget Available?": {
+      "main": [
+        [
+          {
+            "node": "Firecrawl Search Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Budget Exceeded Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Budget Exceeded Log": {
+      "main": [
+        [
+          {
+            "node": "Append Budget Halt Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Firecrawl Search Jobs": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate & Pre-Filter URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate & Pre-Filter URLs": {
+      "main": [
+        [
+          {
+            "node": "Has URLs to Scrape?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has URLs to Scrape?": {
+      "main": [
+        [
+          {
+            "node": "Firecrawl Scrape Job Page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Seen URLs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Final Usage & Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Firecrawl Scrape Job Page": {
+      "main": [
+        [
+          {
+            "node": "Post-Scrape Rule Filter & Scorer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post-Scrape Rule Filter & Scorer": {
+      "main": [
+        [
+          {
+            "node": "Has Jobs for Gemini?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Jobs for Gemini?": {
+      "main": [
+        [
+          {
+            "node": "Gemini Score & Personalize",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Seen URLs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Final Usage & Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Score & Personalize": {
+      "main": [
+        [
+          {
+            "node": "Verify Gemini Output & Guardrails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Gemini Output & Guardrails": {
+      "main": [
+        [
+          {
+            "node": "Qualified Verified Job?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare Seen URLs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Final Usage & Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualified Verified Job?": {
+      "main": [
+        [
+          {
+            "node": "Save Verified Job to Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Save Verified Job to Sheets": {
+      "main": [
+        [
+          {
+            "node": "Restore Job Context for Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Job Context for Draft": {
+      "main": [
+        [
+          {
+            "node": "Eligible for Gmail Draft?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eligible for Gmail Draft?": {
+      "main": [
+        [
+          {
+            "node": "Has Verified Recruiter Email?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Has Verified Recruiter Email?": {
+      "main": [
+        [
+          {
+            "node": "Create Gmail Draft (Verified To)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Gmail Draft (No Recipient)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Gmail Draft (Verified To)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Verified Draft Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Gmail Draft (No Recipient)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Unaddressed Draft Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Verified Draft Update": {
+      "main": [
+        [
+          {
+            "node": "Update Job With Draft ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Unaddressed Draft Update": {
+      "main": [
+        [
+          {
+            "node": "Update Job With Draft ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Seen URLs": {
+      "main": [
+        [
+          {
+            "node": "Save Seen URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Final Usage & Log": {
+      "main": [
+        [
+          {
+            "node": "Update Monthly Usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Monthly Usage": {
+      "main": [
+        [
+          {
+            "node": "Append Execution Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

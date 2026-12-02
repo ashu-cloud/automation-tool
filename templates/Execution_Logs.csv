@@ -1,0 +1,1 @@
+run_id,timestamp_ist,workflow_name,status,categories_searched,urls_discovered,urls_new,urls_scraped,passed_rule_filter,gemini_scored,jobs_saved,drafts_eligible,firecrawl_credits_run,firecrawl_credits_month_total,gemini_calls_run,gemini_calls_month_total,errors_count,notes
